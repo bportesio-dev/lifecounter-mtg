@@ -624,6 +624,7 @@ body.is-fs #winner-banner {
   font-size: 26px;
   font-weight: bold;
   line-height: 28px;
+  white-space: nowrap;
   pointer-events: none;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
 }
@@ -2735,9 +2736,9 @@ html,
 }
 
 #overlay-strike .modal {
-  width: 300px;
-  max-width: 92%;
-  padding: 14px 16px 12px;
+  width: 520px;
+  max-width: 94%;
+  padding: 22px 28px 20px;
   border: 2px solid #00f0ff;
   border-radius: 12px;
   background: rgba(12, 16, 26, 0.96);
@@ -2805,7 +2806,7 @@ html,
   -webkit-box-pack: center;
   -webkit-justify-content: center;
   justify-content: center;
-  margin: 0 0 10px;
+  margin: 0 0 16px;
 }
 
 .strike-who {
@@ -2816,7 +2817,7 @@ html,
 
 .strike-kicker {
   font-family: "Share Tech Mono", Courier, monospace;
-  font-size: 10px;
+  font-size: 14px;
   line-height: 1.2;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -2824,8 +2825,8 @@ html,
 }
 
 .strike-link {
-  margin-top: 2px;
-  font-size: 13px;
+  margin-top: 4px;
+  font-size: 22px;
   font-weight: 700;
   line-height: 1.2;
   letter-spacing: 0.04em;
@@ -2835,7 +2836,7 @@ html,
 #strike-from,
 #strike-to {
   display: inline-block;
-  max-width: 140px;
+  max-width: 210px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -2853,7 +2854,7 @@ html,
   display: block;
   width: 100%;
   height: 1px;
-  margin: 0 0 12px;
+  margin: 0 0 18px;
   background: #1f2d45;
 }
 
@@ -2868,15 +2869,15 @@ html,
   -webkit-justify-content: center;
   justify-content: center;
   width: 100%;
-  margin: 0 0 10px;
+  margin: 0 0 16px;
   white-space: nowrap;
 }
 
 .strike-kind {
-  width: 42px;
-  margin-right: 8px;
+  width: 72px;
+  margin-right: 12px;
   font-family: "Share Tech Mono", Courier, monospace;
-  font-size: 10px;
+  font-size: 16px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-align: right;
@@ -2886,15 +2887,15 @@ html,
 #strike-minus,
 #strike-plus,
 .strike-step {
-  width: 28px;
-  height: 28px;
+  width: 56px;
+  height: 56px;
   padding: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   background: #141b2d;
   font-family: "Share Tech Mono", Courier, monospace;
-  font-size: 12px;
+  font-size: 20px;
   font-weight: 700;
-  line-height: 26px;
+  line-height: 54px;
   text-align: center;
 }
 
@@ -2913,16 +2914,16 @@ html,
 
 #strike-value,
 .strike-cmd-val {
-  min-width: 88px;
+  min-width: 150px;
   white-space: nowrap;
-  margin: 0 0 0 8px;
-  padding: 4px 12px;
+  margin: 0 0 0 10px;
+  padding: 10px 18px;
   background: rgba(255, 42, 95, 0.2);
   border: 1px solid #ff2a5f;
   border-radius: 4px;
   color: #ff2a5f;
   font-family: "Chakra Petch", Rajdhani, sans-serif;
-  font-size: 20px;
+  font-size: 36px;
   font-weight: 700;
   line-height: 1.15;
   text-align: center;
@@ -2942,10 +2943,10 @@ html,
 
 #strike-cancel,
 #strike-ok {
-  margin: 0 6px;
-  padding: 8px 14px;
-  border-radius: 4px;
-  font-size: 12px;
+  margin: 0 8px;
+  padding: 14px 22px;
+  border-radius: 6px;
+  font-size: 16px;
   font-weight: 700;
   line-height: 16px;
   letter-spacing: 0.08em;
@@ -2973,10 +2974,10 @@ html,
 
 .strike-flame {
   display: inline-block;
-  width: 14px;
-  height: 14px;
-  margin: 0 4px 0 0;
-  vertical-align: -2px;
+  width: 20px;
+  height: 20px;
+  margin: 0 6px 0 0;
+  vertical-align: -3px;
 }
 
 .layout-preview {

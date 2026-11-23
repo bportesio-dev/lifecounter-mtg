@@ -530,9 +530,10 @@
     ui.history = [];
   }
 
-  function pushHistory(index, key, value) {
+  function pushHistory(index, key, value, from) {
     var book;
     var list;
+    var entry;
     if (!value) {
       return;
     }
@@ -545,46 +546,116 @@
       list = [];
       book[key] = list;
     }
-    list.push(value);
+    entry = value;
+    if (value < 0 && typeof from === 'number' && from >= 0) {
+      entry = { n: value, from: from };
+    }
+    list.push(entry);
     while (list.length > 5) {
       list.shift();
     }
   }
 
+  function historyParts(entry) {
+    if (typeof entry === 'number') {
+      return { n: entry, from: -1 };
+    }
+    return {
+      n: entry && typeof entry.n === 'number' ? entry.n : 0,
+      from: entry && typeof entry.from === 'number' ? entry.from : -1
+    };
+  }
+
+  function dealtTag(from) {
+    var p;
+    if (typeof from !== 'number' || from < 0 || !state.players || !state.players[from]) {
+      return '';
+    }
+    p = state.players[from];
+    return ' ' + escapeHtml(shortName(p.name));
+  }
+
+  function logDamage(from, to, amount) {
+    if (!amount || amount < 0) {
+      return;
+    }
+    if (typeof from !== 'number' || from < 0 || typeof to !== 'number' || to < 0) {
+      return;
+    }
+    if (!state.players[to]) {
+      return;
+    }
+    if (!state.damageLog) {
+      state.damageLog = [];
+    }
+    state.damageLog.push({
+      turn: state.turn || 1,
+      from: from,
+      to: to,
+      amount: amount
+    });
+    save();
+  }
+
   function historyHtml(list) {
     var html = '';
     var i;
-    var n;
+    var part;
     var rank;
     var text;
     if (!list || !list.length) {
       return '';
     }
     for (i = list.length - 1; i >= 0; i--) {
-      n = list[i];
+      part = historyParts(list[i]);
       rank = list.length - 1 - i;
-      text = (n > 0 ? '+' : '') + lifeText(n);
-      html += '<span class="hist-item hist-z' + rank + ' ' + (n < 0 ? 'hist-down' : 'hist-up') + '">' + text + '</span>';
+      text = (part.n > 0 ? '+' : '') + lifeText(part.n);
+      if (part.n < 0) {
+        text += dealtTag(part.from);
+      }
+      html += '<span class="hist-item hist-z' + rank + ' ' + (part.n < 0 ? 'hist-down' : 'hist-up') + '">' + text + '</span>';
     }
     return html;
   }
 
   function commitDelta(index, key, value) {
+    var slot = ui.deltas[index];
+    var from = -1;
+    var skipLog = false;
+    if (slot) {
+      if (typeof slot.from === 'number') {
+        from = slot.from;
+      }
+      skipLog = !!slot.skipLog;
+      slot.from = null;
+      slot.skipLog = false;
+    }
     if (!value) {
       return;
     }
-    pushHistory(index, key, value);
+    pushHistory(index, key, value, key === 'life' ? from : -1);
     if (key !== 'life') {
       pushHistory(index, 'life', -value);
+    } else if (value < 0 && !skipLog) {
+      logDamage(from >= 0 ? from : state.active, index, -value);
     }
   }
 
-  function bumpDelta(index, amount, key) {
+  function bumpDelta(index, amount, key, meta) {
     var slot;
+    var starting;
     if (!amount) {
       return;
     }
     slot = ui.deltas[index];
+    if (slot && slot.key === key && meta && meta.skipLog && !slot.skipLog && slot.value) {
+      if (slot.timer) {
+        clearTimeout(slot.timer);
+        slot.timer = null;
+      }
+      commitDelta(index, slot.key, slot.value);
+      slot = null;
+    }
     if (!slot || slot.key !== key) {
       if (slot && slot.timer) {
         clearTimeout(slot.timer);
@@ -598,7 +669,21 @@
       clearTimeout(slot.timer);
       slot.timer = null;
     }
+    starting = !slot.value;
+    if (starting) {
+      slot.from = null;
+      slot.skipLog = false;
+    }
+    if (meta && typeof meta.from === 'number' && typeof slot.from !== 'number') {
+      slot.from = meta.from;
+    }
+    if (meta && meta.skipLog) {
+      slot.skipLog = true;
+    }
     slot.value += amount;
+    if (key === 'life' && amount < 0 && typeof slot.from !== 'number') {
+      slot.from = state.active;
+    }
     slot.timer = setTimeout(function () {
       if (ui.deltas[index] !== slot) {
         return;
@@ -1658,7 +1743,8 @@
     slot = ui.deltas[index];
     if (deltaEl) {
       if (slot && slot.value && slot.key === deltaKey) {
-        deltaEl.innerHTML = (slot.value > 0 ? '+' : '') + lifeText(slot.value);
+        deltaEl.innerHTML = (slot.value > 0 ? '+' : '') + lifeText(slot.value) +
+          (deltaKey === 'life' && slot.value < 0 ? dealtTag(slot.from) : '');
       } else {
         deltaEl.innerHTML = '';
       }
@@ -2051,6 +2137,10 @@
       n = 0;
     }
     if (t.view.type === 'life') {
+      if (n < p.life) {
+        logDamage(state.active, t.index, p.life - n);
+        pushHistory(t.index, 'life', n - p.life, state.active);
+      }
       p.life = n;
       noteLife();
     } else {
@@ -2652,20 +2742,12 @@
       defender.cmd[keyB] = cmdAmount(defender, keyB) + cmdDeltaB;
     }
     if (amount > 0) {
-      if (!state.damageLog) {
-        state.damageLog = [];
-      }
-      state.damageLog.push({
-        turn: state.turn || 1,
-        from: source,
-        to: target,
-        amount: amount
-      });
+      logDamage(source, target, amount);
     }
     noteLife();
     save();
     if (amount) {
-      bumpDelta(target, -amount, 'life');
+      bumpDelta(target, -amount, 'life', { from: source, skipLog: true });
     }
     if (cmdDelta) {
       bumpDelta(target, cmdDelta, key);
@@ -2770,11 +2852,31 @@
       x = chartX(t);
       svg += '<text x="' + x + '" y="' + (H - 10) + '" fill="#aaa" font-size="11" text-anchor="middle">T' + (t + 1) + '</text>';
     }
-    received = {};
-    for (i = 0; i < log.length; i++) {
-      ev = log[i];
-      key = ev.turn + ':' + ev.to;
-      received[key] = (received[key] || 0) + ev.amount;
+    function damageNote(turnNumber, playerIndex) {
+      var totals = {};
+      var order = [];
+      var n;
+      var id;
+      var parts = [];
+      var who;
+      for (n = 0; n < log.length; n++) {
+        ev = log[n];
+        if (!ev || ev.turn !== turnNumber || ev.to !== playerIndex || !ev.amount) {
+          continue;
+        }
+        id = typeof ev.from === 'number' ? String(ev.from) : '?';
+        if (!totals.hasOwnProperty(id)) {
+          totals[id] = 0;
+          order.push(id);
+        }
+        totals[id] += ev.amount;
+      }
+      for (n = 0; n < order.length; n++) {
+        id = order[n];
+        who = id !== '?' && players[id] ? ' ' + escapeHtml(shortName(players[id].name)) : '';
+        parts.push('-' + totals[id] + who);
+      }
+      return parts.join(' ');
     }
     for (p = 0; p < players.length; p++) {
       color = players[p].color || '#ccc';
@@ -2795,9 +2897,9 @@
         x = chartX(t);
         y = chartY(turns[t][p]);
         svg += '<circle cx="' + x + '" cy="' + y + '" r="3.5" fill="' + color + '"/>';
-        label = received[(t + 1) + ':' + p];
+        label = damageNote(t + 1, p);
         if (label) {
-          svg += '<text x="' + x + '" y="' + (y - 8) + '" fill="#fff" font-size="11" font-weight="bold" text-anchor="middle">-' + label + '</text>';
+          svg += '<text x="' + x + '" y="' + (y - 8) + '" fill="#fff" font-size="11" font-weight="bold" text-anchor="middle">' + label + '</text>';
         }
       }
       legend += '<span class="chart-key"><span class="chart-swatch" style="background:' + color + '"></span>' +
