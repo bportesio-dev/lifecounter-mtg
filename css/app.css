@@ -2308,21 +2308,24 @@ html,
   right: 8px;
   top: 8px;
   bottom: auto;
-  width: auto;
-  height: 28px;
+  width: 64px;
+  height: 64px;
   margin: 0;
-  padding: 0 10px;
-  line-height: 26px;
-  font-family: "Chakra Petch", Rajdhani, sans-serif;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  padding: 0;
+  line-height: 0;
+  font-size: 0;
   color: var(--seat-accent, #00f0ff);
   background: rgba(var(--seat-rgb, 0, 240, 255), 0.16);
   border: 1px solid var(--seat-accent, #00f0ff);
-  border-radius: 4px;
+  border-radius: 8px;
   box-shadow: 0 0 12px rgba(var(--seat-rgb, 0, 240, 255), 0.4);
+}
+
+.next-arrow {
+  display: block;
+  width: 40px;
+  height: 40px;
+  margin: 0 auto;
 }
 
 .seat.menu-right .btn-next,

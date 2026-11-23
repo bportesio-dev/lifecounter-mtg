@@ -1295,7 +1295,8 @@
     nextBtn.type = 'button';
     nextBtn.className = 'btn-next';
     nextBtn.setAttribute('data-act', 'turn-next');
-    nextBtn.innerHTML = 'Siguiente';
+    nextBtn.setAttribute('aria-label', 'Siguiente');
+    nextBtn.innerHTML = '<svg class="next-arrow" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M4 14.2h14.2l-5.4-5.4 2.3-2.3L25.6 16l-10.5 9.5-2.3-2.3 5.4-5.4H4z"></path></svg>';
     skull.innerHTML = 'PERDIO';
     dead.appendChild(skull);
     cellMenu.appendChild(menu);
