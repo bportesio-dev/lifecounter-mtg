@@ -29,7 +29,14 @@ En el iPad 2 usa Safari para abrir esa URL. Si la página no carga, comprueba qu
 - **Deslizar izquierda / derecha**: daño de comandante de cada rival (letal a 21).
 - **Menú (☰)**: nombre, color, partner, veneno, impuesto, energía, experiencia, storm, carga, eliminar/revivir.
 - **Dados**: d4–d20, varias tiradas, moneda y high roll (quién empieza).
-- **Turno y reloj**: controlan el ritmo de la mesa.
+- **Quién arranca**: al iniciar, el que empieza toca su lugar en la mesa; el botón central sortea con una ruleta de 5 segundos.
+- **Jugadores**: nombres y comandantes de fondo se cargan en la pantalla de inicio, son opcionales y quedan guardados en el dispositivo.
+- **Buscador de comandantes**: 5 letras de cualquier parte del nombre muestran las 4 mejores opciones de Scryfall.
+- **Nombre**: durante la partida, tocarlo permite cambiarlo.
+- **Botón central**: tocar pasa el turno, deslizar vuelve al turno anterior, mantener pulsado pausa el reloj.
+- **Flecha curva**: deshace el último cambio de turno y recupera el tiempo.
+- **Tres líneas (al lado del botón central)**: menú de mesa y ayuda.
+- **Tiempo límite**: se elige antes de iniciar, por turno o total por jugador. En los últimos 30 segundos suena y enciende una luz roja en los bordes.
 - **Cartas**: busca en Scryfall (hace falta internet).
 - **Planar**: dado de Planechase (en blanco / caos / planeswalk).
 

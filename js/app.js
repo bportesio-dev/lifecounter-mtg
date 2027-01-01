@@ -53,7 +53,17 @@
     timerSeconds: 0,
     timerRunning: false,
     planeName: '',
-    started: false
+    started: false,
+    clockMode: 'turn',
+    clockLimits: { turn: 300, total: 1800 },
+    clockSound: true,
+    clockLight: true,
+    clockLeft: [],
+    clockOwner: -1,
+    clockRunning: false,
+    turnLog: [],
+    picking: false,
+    profiles: []
   };
 
   var ui = {
@@ -65,7 +75,11 @@
     suppressClick: false,
     suggestTimer: null,
     suggestSeq: 0,
-    suggestNames: [],
+    suggestCards: [],
+    suggestLast: '',
+    namingIndex: -1,
+    cmdrIndex: -1,
+    cmdrInGame: false,
     deltas: [],
     history: [],
     strikeFrom: -1,
@@ -73,7 +87,10 @@
     strikeAmount: 0,
     strikeCmd: 0,
     strikeCmdB: 0,
-    hadWinner: false
+    hadWinner: false,
+    lastPass: 0,
+    rolling: false,
+    clockLast: 0
   };
 
   var timerId = null;
@@ -193,16 +210,18 @@
   }
 
   function load() {
+    var i;
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) {
         return false;
       }
       var data = JSON.parse(raw);
-      if (!data || !data.players || !data.players.length) {
+      if (!data) {
         return false;
       }
-      state.playerCount = data.playerCount || data.players.length;
+      data.players = data.players || [];
+      state.playerCount = data.playerCount || data.players.length || 4;
       state.startingLife = data.startingLife || 40;
       state.layoutId = data.layoutId || 'face';
       state.players = data.players;
@@ -211,10 +230,31 @@
       state.timerSeconds = data.timerSeconds || 0;
       state.timerRunning = false;
       state.planeName = data.planeName || '';
-      state.started = !!data.started;
+      state.started = !!data.started && data.players.length > 0;
       state.lifeByTurn = data.lifeByTurn || [];
       state.damageLog = data.damageLog || [];
+      state.turnLog = data.turnLog || [];
+      state.picking = !!data.picking;
+      if (data.clockMode === 'off' || data.clockMode === 'turn' || data.clockMode === 'total') {
+        state.clockMode = data.clockMode;
+      } else if (state.started) {
+        state.clockMode = 'off';
+      }
+      if (data.clockLimits && data.clockLimits.turn && data.clockLimits.total) {
+        state.clockLimits = data.clockLimits;
+      }
+      state.clockSound = data.clockSound !== false;
+      state.clockLight = data.clockLight !== false;
+      state.clockLeft = data.clockLeft || [];
+      state.clockOwner = typeof data.clockOwner === 'number' ? data.clockOwner : -1;
+      state.clockRunning = false;
       fixPlayerColors();
+      state.profiles = data.profiles || [];
+      if (!data.profiles) {
+        for (i = 0; i < state.players.length; i++) {
+          storeProfile(i);
+        }
+      }
       return state.started;
     } catch (e) {
       return false;
@@ -376,6 +416,38 @@
       bgCdn: '',
       bgCard: ''
     };
+  }
+
+  function profileAt(i) {
+    while (state.profiles.length <= i) {
+      state.profiles.push({ name: '', color: '', partners: false, bgArt: '', bgCdn: '', bgCard: '' });
+    }
+    return state.profiles[i];
+  }
+
+  function applyProfile(i) {
+    var p = state.players[i];
+    var saved = profileAt(i);
+    p.name = saved.name || 'Jugador ' + (i + 1);
+    p.color = saved.color || COLORS[i % COLORS.length];
+    p.partners = !!saved.partners;
+    p.bgArt = saved.bgArt || '';
+    p.bgCdn = saved.bgCdn || '';
+    p.bgCard = saved.bgCard || '';
+  }
+
+  function storeProfile(i) {
+    var p = state.players[i];
+    var saved = profileAt(i);
+    if (!p) {
+      return;
+    }
+    saved.name = p.name === 'Jugador ' + (i + 1) ? '' : p.name;
+    saved.color = p.color === COLORS[i % COLORS.length] ? '' : p.color;
+    saved.partners = !!p.partners;
+    saved.bgArt = p.bgArt || '';
+    saved.bgCdn = p.bgCdn || '';
+    saved.bgCard = p.bgCard || '';
   }
 
   function syncCommanderMaps() {
@@ -765,39 +837,153 @@
     }
   }
 
-  function advanceTurn(dir) {
-    if (!state.started || !state.players || !state.players.length) {
+  function passTurn() {
+    var now = new Date().getTime();
+    if (!state.started || state.picking || !state.players || !state.players.length) {
       return;
     }
-    ensureActive();
-    if (dir < 0) {
-      if (state.turn > 1) {
-        state.turn -= 1;
-      }
-      state.active = nextAlive(state.active, -1);
-    } else {
-      noteLife();
-      state.active = nextAlive(state.active, 1);
-      state.turn += 1;
-      noteLife();
+    if (now - ui.lastPass < 500) {
+      return;
     }
+    ui.lastPass = now;
+    clockTick();
+    ensureActive();
+    if (!state.turnLog) {
+      state.turnLog = [];
+    }
+    state.turnLog.push({
+      active: state.active,
+      turn: state.turn,
+      left: state.clockLeft.slice(0)
+    });
+    if (state.turnLog.length > 40) {
+      state.turnLog.shift();
+    }
+    noteLife();
+    state.active = nextAlive(state.active, 1);
+    state.turn += 1;
+    noteLife();
+    clockTakeTurn();
     save();
     renderAll();
   }
 
-  function openFirstPicker() {
-    var html = '';
-    var i;
-    var p;
-    html = '<button type="button" class="first-player random" data-act="first-random">Aleatorio</button>';
-    for (i = 0; i < state.players.length; i++) {
-      p = state.players[i];
-      html += '<button type="button" class="first-player" data-act="first-player" data-player="' + i + '">' +
-        '<span class="first-swatch" style="background:' + p.color + '"></span>' +
-        escapeHtml(p.name) + '</button>';
+  function canUndoTurn() {
+    return !!(state.started && ((state.turnLog && state.turnLog.length) || state.turn > 1));
+  }
+
+  function undoTurn() {
+    var prev;
+    if (!canUndoTurn()) {
+      return;
     }
-    $('first-row').innerHTML = html;
-    openOverlay('overlay-first');
+    ui.lastPass = 0;
+    prev = state.turnLog && state.turnLog.length ? state.turnLog.pop() : null;
+    if (prev) {
+      state.active = prev.active;
+      state.turn = prev.turn;
+      if (prev.left && prev.left.length === state.players.length) {
+        state.clockLeft = prev.left;
+      }
+      state.clockOwner = prev.active;
+      ui.clockLast = new Date().getTime();
+    } else {
+      ensureActive();
+      state.turn -= 1;
+      state.active = nextAlive(state.active, -1);
+      clockTakeTurn();
+    }
+    save();
+    renderAll();
+    flashHub();
+  }
+
+  function flashHub() {
+    var hub = $('hub');
+    addClass(hub, 'is-undo');
+    setTimeout(function () {
+      removeClass(hub, 'is-undo');
+    }, 350);
+  }
+
+  function openFirstPicker() {
+    state.picking = true;
+    save();
+    renderAll();
+    placeHubButtons();
+  }
+
+  function pickFirst(index) {
+    if (!state.players[index]) {
+      return;
+    }
+    state.picking = false;
+    state.active = index;
+    ui.lastPass = new Date().getTime();
+    clockTakeTurn();
+    clockStart();
+    save();
+    renderAll();
+    placeHubButtons();
+  }
+
+  function rollFirst() {
+    var ring = turnRing();
+    var n = ring.length;
+    var app = $('app');
+    var SPIN = 4300;
+    var calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    var base = calm ? 8 : 20;
+    var stretch = calm ? 2 : 7;
+    var start;
+    var end;
+    var steps;
+    var ratio;
+    var began;
+    var step = 0;
+    var lit = null;
+    if (ui.rolling || !n) {
+      return;
+    }
+    start = Math.floor(Math.random() * n);
+    end = Math.floor(Math.random() * n);
+    steps = base + ((((end - start - base) % n) + n) % n);
+    ratio = Math.pow(stretch, 1 / (steps - 1));
+    began = new Date().getTime();
+    ui.rolling = true;
+    addClass(app, 'is-rolling');
+
+    function light() {
+      var seat = $('board').getElementsByClassName('seat')[ring[(start + step) % n]];
+      if (lit) {
+        removeClass(lit, 'roll-on');
+      }
+      lit = seat;
+      addClass(lit, 'roll-on');
+      sfxBeep(1500 - 500 * step / steps, 0, 0.05, 0.35);
+      if (step === steps) {
+        setTimeout(land, 150);
+        return;
+      }
+      step += 1;
+      setTimeout(light, Math.max(0, began + SPIN * (Math.pow(ratio, step) - 1) / (Math.pow(ratio, steps) - 1) - new Date().getTime()));
+    }
+
+    function land() {
+      addClass(lit, 'roll-win');
+      sfxBeep(660, 0, 0.12, 0.35);
+      sfxBeep(880, 0.12, 0.12, 0.35);
+      sfxBeep(1320, 0.24, 0.35, 0.35);
+      setTimeout(function () {
+        removeClass(lit, 'roll-on');
+        removeClass(lit, 'roll-win');
+        removeClass(app, 'is-rolling');
+        ui.rolling = false;
+        pickFirst(ring[end]);
+      }, 750);
+    }
+
+    light();
   }
 
   function startGame(count, life) {
@@ -813,6 +999,7 @@
     state.players = [];
     for (i = 0; i < count; i++) {
       state.players.push(makePlayer(i, life));
+      applyProfile(i);
     }
     state.turn = 1;
     state.active = 0;
@@ -822,6 +1009,8 @@
     state.started = true;
     state.lifeByTurn = [];
     state.damageLog = [];
+    state.turnLog = [];
+    clockReset();
     ui.hadWinner = false;
     clearDeltas();
     stopTimer(true);
@@ -1247,7 +1436,8 @@
     var shade = document.createElement('div');
     var dead = document.createElement('div');
     var skull = document.createElement('span');
-    var nextBtn = document.createElement('button');
+    var pick = document.createElement('div');
+    var seatClock = document.createElement('div');
     var integrity = document.createElement('div');
     var integrityTrack = document.createElement('div');
     var integrityFill = document.createElement('div');
@@ -1292,11 +1482,7 @@
     artImg.setAttribute('referrerpolicy', 'no-referrer');
     shade.className = 'panel-shade';
     dead.className = 'dead-mask';
-    nextBtn.type = 'button';
-    nextBtn.className = 'btn-next';
-    nextBtn.setAttribute('data-act', 'turn-next');
-    nextBtn.setAttribute('aria-label', 'Siguiente');
-    nextBtn.innerHTML = '<svg class="next-arrow" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M4 14.2h14.2l-5.4-5.4 2.3-2.3L25.6 16l-10.5 9.5-2.3-2.3 5.4-5.4H4z"></path></svg>';
+    seatClock.className = 'seat-clock';
     skull.innerHTML = 'PERDIO';
     dead.appendChild(skull);
     cellMenu.appendChild(menu);
@@ -1305,6 +1491,7 @@
     top.appendChild(cellCmd);
     hud.appendChild(top);
     hud.appendChild(name);
+    hud.appendChild(seatClock);
     hud.appendChild(life);
     hud.appendChild(delta);
     hud.appendChild(hist);
@@ -1318,7 +1505,9 @@
     panel.appendChild(hud);
     panel.appendChild(dead);
     panel.appendChild(cmdRow);
-    panel.appendChild(nextBtn);
+    pick.className = 'pick-mask';
+    pick.innerHTML = '<i class="pick-glow"></i><b class="pick-win">\u00a1Arranc\u00e1s vos!</b><span><strong>\u00bfArranc\u00e1s vos?</strong><small>Toc\u00e1 ac\u00e1</small></span>';
+    panel.appendChild(pick);
     seat.appendChild(frame);
     seat.appendChild(panel);
     return seat;
@@ -1421,6 +1610,82 @@
         applySeatBox(seats[i], boxes[i], W);
       }
     }
+    placeHubButtons();
+  }
+
+  function rectsTouch(a, b) {
+    return a.width > 0 && b.width > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  }
+
+  function countTouches(rects, names) {
+    var board = $('board');
+    var total = 0;
+    var nodes;
+    var i;
+    var j;
+    var k;
+    var r;
+    for (i = 0; i < names.length; i++) {
+      nodes = board.getElementsByClassName(names[i]);
+      for (j = 0; j < nodes.length; j++) {
+        r = nodes[j].getBoundingClientRect();
+        for (k = 0; k < rects.length; k++) {
+          if (rectsTouch(r, rects[k])) {
+            total += names[i] === 'life' ? 6 : 1;
+          }
+        }
+      }
+    }
+    return total;
+  }
+
+  function placeHubButtons() {
+    var app = $('app');
+    var hub = $('hub');
+    var seats = $('board').getElementsByClassName('seat');
+    var watch = ['name', 'life', 'btn-menu', 'cmd-row', 'hit-sign', 'integrity'];
+    var scoreH;
+    var scoreV;
+    var rects;
+    var i;
+    if (!state.started || !hub || hasClass(hub, 'hidden')) {
+      return;
+    }
+    for (i = 0; i < seats.length; i++) {
+      toggleClass(seats[i], 'tight', seats[i].clientWidth < 260);
+      toggleClass(seats[i], 'tall', seats[i].clientHeight >= 250 && (parseInt(seats[i].getAttribute('data-rot'), 10) || 0) % 180 === 0);
+      removeClass(seats[i], 'name-side');
+      removeClass(seats[i], 'clock-side');
+      removeClass(seats[i], 'menu-low');
+    }
+    removeClass(app, 'hub-vertical');
+    rects = [$('hub-undo').getBoundingClientRect(), $('hub-menu').getBoundingClientRect()];
+    scoreH = countTouches(rects, watch);
+    if (scoreH) {
+      addClass(app, 'hub-vertical');
+      rects = [$('hub-undo').getBoundingClientRect(), $('hub-menu').getBoundingClientRect()];
+      scoreV = countTouches(rects, watch);
+      if (scoreV >= scoreH) {
+        removeClass(app, 'hub-vertical');
+      }
+    }
+    rects = [hub.getBoundingClientRect(), $('hub-undo').getBoundingClientRect(), $('hub-menu').getBoundingClientRect()];
+    for (i = 0; i < seats.length; i++) {
+      toggleClass(seats[i], 'name-side', touchesAny(seats[i], 'name', rects));
+      toggleClass(seats[i], 'clock-side', touchesAny(seats[i], 'seat-clock', rects));
+      toggleClass(seats[i], 'menu-low', touchesAny(seats[i], 'btn-menu', rects));
+    }
+  }
+
+  function touchesAny(seat, name, rects) {
+    var r = seat.getElementsByClassName(name)[0].getBoundingClientRect();
+    var i;
+    for (i = 0; i < rects.length; i++) {
+      if (rectsTouch(r, rects[i])) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function relayoutSoon() {
@@ -1434,12 +1699,47 @@
 
   function syncHub() {
     var hub = $('hub');
+    var fsLabel = hasClass(document.body, 'is-fs') ? 'Salir de pantalla completa' : 'Pantalla completa';
     if (!hub) {
       return;
     }
+    toggleClass($('app'), 'is-picking', state.started && state.picking);
     toggleClass(hub, 'hidden', !state.started);
-    toggleClass(hub, 'is-close', hasClass(document.body, 'is-fs'));
-    hub.title = hasClass(document.body, 'is-fs') ? 'Salir de pantalla completa' : 'Menú';
+    toggleClass($('hub-undo'), 'hidden', !state.started || state.picking);
+    hub.setAttribute('aria-label', state.picking ? 'Elegir al azar' : 'Pasar turno');
+    toggleClass($('hub-menu'), 'hidden', !state.started);
+    toggleClass($('hub-undo'), 'is-off', !canUndoTurn());
+    $('btn-fs').innerHTML = fsLabel;
+    paintHub();
+  }
+
+  function paintHub() {
+    var hub = $('hub');
+    var face = $('hub-face');
+    var seat = $('board').getElementsByClassName('seat')[state.active];
+    var p = state.players[state.active];
+    var rot = seat ? parseInt(seat.getAttribute('data-rot'), 10) || 0 : 0;
+    var spin = 'rotate(' + (rot - 45) + 'deg)';
+    var color;
+    var rgb;
+    if (!state.started || !p) {
+      return;
+    }
+    color = state.picking ? '#00f0ff' : accentOf(p.color);
+    if (state.picking) {
+      rot = 0;
+      spin = 'rotate(-45deg)';
+    }
+    rgb = hexParts(color);
+    if (hub.getAttribute('data-paint') !== color + rot) {
+      hub.setAttribute('data-paint', color + rot);
+      hub.style.color = color;
+      hub.style.borderColor = color;
+      hub.style.boxShadow = '0 0 18px rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',0.5), inset 0 0 0 4px rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',0.16)';
+      face.style.webkitTransform = spin;
+      face.style.transform = spin;
+    }
+    paintClock();
   }
 
   function enterFullscreen() {
@@ -1509,6 +1809,12 @@
     }
     $('timer-label').innerHTML = formatTime(state.timerSeconds);
     $('btn-timer').innerHTML = state.timerRunning ? '&#10073;&#10073;' : '&#9654;';
+    toggleClass($('btn-clock-pause'), 'hidden', !clockOn());
+    toggleClass($('btn-clock-sound'), 'hidden', !clockOn());
+    toggleClass($('btn-clock-light'), 'hidden', !clockOn());
+    $('btn-clock-light').innerHTML = 'Luz de alerta: ' + (state.clockLight ? 's\u00ed' : 'no');
+    $('btn-clock-pause').innerHTML = state.clockRunning ? 'Pausar reloj de turno' : 'Reanudar reloj de turno';
+    $('btn-clock-sound').innerHTML = 'Sonido del reloj: ' + (state.clockSound ? 's\u00ed' : 'no');
   }
 
   function isStatCounter(key) {
@@ -1635,7 +1941,7 @@
     var pending;
     var nextLife;
 
-    paintSeat(seat, panel, (v.type === 'cmd' && state.players[v.src]) ? state.players[v.src].color : p.color, index === state.active);
+    paintSeat(seat, panel, (v.type === 'cmd' && state.players[v.src]) ? state.players[v.src].color : p.color, index === state.active && !state.picking);
     panel.style.backgroundImage = '';
     panel.style.backgroundSize = '';
     if (v.type !== 'cmd' && p.bgArt && artEl) {
@@ -1773,12 +2079,13 @@
       removeClass(lifeEl, 'small');
     }
     toggleClass(dead, 'show', showLost(p));
-    toggleClass(seat, 'is-turn', index === state.active);
+    toggleClass(seat, 'is-turn', index === state.active && !state.picking);
   }
 
   function escapeHtml(s) {
     return String(s)
       .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
   }
@@ -1801,6 +2108,9 @@
     var banner = $('winner-banner');
     var w;
     ensureActive();
+    if (state.clockOwner !== state.active) {
+      clockTakeTurn();
+    }
     for (i = 0; i < state.players.length; i++) {
       updateSeat(i);
     }
@@ -1812,6 +2122,7 @@
       $('winner-text').innerHTML = 'Ganador: ' + escapeHtml(w);
       if (!ui.hadWinner) {
         ui.hadWinner = true;
+        clockPause();
         openLifeChart();
       }
     } else {
@@ -1874,6 +2185,7 @@
     ui.editingIndex = index;
     $('player-modal-title').innerHTML = escapeHtml(p.name);
     $('player-name').value = p.name;
+    $('player-name').setAttribute('placeholder', 'Jugador ' + (index + 1));
     $('player-partners').checked = !!p.partners;
     html = '';
     for (i = 0; i < COLORS.length; i++) {
@@ -1891,12 +2203,12 @@
     $('counter-list').innerHTML = html;
     fillCmdList(index);
     $('btn-kill').innerHTML = isOut(p) ? 'Revivir' : 'Eliminar jugador';
-    fillPlayerCardUi(p);
+    paintCmdrButton($('btn-player-cmdr'), p);
     openOverlay('overlay-player');
   }
 
   function fillPlayerCardUi(p) {
-    $('player-card-query').value = p.bgCard || '';
+    $('player-card-query').value = '';
     hideCardSuggest();
     if (p.bgArt) {
       $('player-card-status').innerHTML = escapeHtml(p.bgCard || 'Fondo activo');
@@ -1911,7 +2223,8 @@
     var el = $('player-card-suggest');
     el.innerHTML = '';
     removeClass(el, 'is-open');
-    ui.suggestNames = [];
+    ui.suggestCards = [];
+    ui.suggestLast = '';
     ui.suggestSeq += 1;
     if (ui.suggestTimer) {
       clearTimeout(ui.suggestTimer);
@@ -1919,51 +2232,107 @@
     }
   }
 
-  function showCardSuggest(names) {
+  function plainText(text) {
+    var s = String(text || '').toLowerCase();
+    if (s.normalize) {
+      s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+    return s.replace(/['\u2019]/g, '');
+  }
+
+  function searchTerms() {
+    return $('player-card-query').value.replace(/["\\]/g, ' ').replace(/^\s+|\s+$/g, '').split(/\s+/);
+  }
+
+  function rankCommanders(cards, terms) {
+    var good = [];
+    var rest = [];
+    var name;
+    var ok;
+    var i;
+    var j;
+    for (i = 0; i < cards.length; i++) {
+      if (!cardArtUrl(cards[i])) {
+        continue;
+      }
+      name = ' ' + plainText(cards[i].name).replace(/[^a-z0-9]+/g, ' ');
+      ok = true;
+      for (j = 0; j < terms.length; j++) {
+        if (name.indexOf(' ' + plainText(terms[j]).replace(/[^a-z0-9]+/g, ' ')) < 0) {
+          ok = false;
+        }
+      }
+      (ok ? good : rest).push(cards[i]);
+    }
+    return good.concat(rest);
+  }
+
+  function showCommanders(cards) {
     var el = $('player-card-suggest');
     var html = '';
+    var face;
     var i;
-    if (!names || !names.length) {
-      hideCardSuggest();
-      return;
-    }
-    ui.suggestNames = names;
-    for (i = 0; i < names.length; i++) {
-      html += '<button type="button" class="suggest-item" data-suggest-i="' + i + '">' +
-        escapeHtml(names[i]) + '</button>';
+    ui.suggestCards = cards.slice(0, 4);
+    for (i = 0; i < ui.suggestCards.length; i++) {
+      face = cards[i].card_faces && cards[i].card_faces[0] ? cards[i].card_faces[0] : {};
+      html += '<button type="button" class="cmdr-option" data-suggest-i="' + i + '">' +
+        '<span class="cmdr-art"><img src="' + escapeHtml(cardArtUrl(cards[i])) + '" alt="" referrerpolicy="no-referrer"></span>' +
+        '<strong>' + escapeHtml(cards[i].name) + '</strong>' +
+        '<small>Arte: ' + escapeHtml(cards[i].artist || face.artist || '-') + '</small></button>';
     }
     el.innerHTML = html;
     addClass(el, 'is-open');
+    $('player-card-status').innerHTML = cards.length > 4 ?
+      'Las 4 mejores de ' + cards.length + '. Agreg\u00e1 letras u otra palabra para afinar.' :
+      'Toc\u00e1 una para usarla de fondo.';
   }
 
-  function fetchCardSuggest() {
-    var q = $('player-card-query').value.replace(/^\s+|\s+$/g, '');
+  function searchCommanders(minLetters) {
+    var terms = searchTerms();
+    var letters = terms.join('').length;
+    var key = terms.join(' ').toLowerCase();
+    var q = 'is:commander game:paper';
     var seq;
-    var url;
-    ui.suggestTimer = null;
-    if (q.length < 2) {
+    var i;
+    if (ui.suggestTimer) {
+      clearTimeout(ui.suggestTimer);
+      ui.suggestTimer = null;
+    }
+    if (letters < minLetters) {
       hideCardSuggest();
+      $('player-card-status').innerHTML = letters ? 'Segu\u00ed escribiendo: ' + letters + ' de ' + minLetters + ' letras.' : '';
       return;
     }
+    if (key === ui.suggestLast) {
+      return;
+    }
+    ui.suggestLast = key;
     ui.suggestSeq += 1;
     seq = ui.suggestSeq;
-    url = 'https://api.scryfall.com/cards/autocomplete?q=' + encodeURIComponent(q);
-    xhrGet(url, function (err, text) {
-      var data;
+    for (i = 0; i < terms.length; i++) {
+      q += ' name:"' + terms[i] + '"';
+    }
+    $('player-card-status').innerHTML = 'Buscando...';
+    xhrGet('https://api.scryfall.com/cards/search?order=edhrec&unique=cards&q=' + encodeURIComponent(q), function (err, text) {
+      var cards = [];
       if (seq !== ui.suggestSeq) {
         return;
       }
-      if (err) {
-        hideCardSuggest();
+      if (!err) {
+        try {
+          cards = rankCommanders(JSON.parse(text).data || [], terms);
+        } catch (e) {
+          cards = [];
+        }
+      }
+      if (cards.length) {
+        showCommanders(cards);
         return;
       }
-      try {
-        data = JSON.parse(text);
-      } catch (e) {
-        hideCardSuggest();
-        return;
-      }
-      showCardSuggest(data.data || []);
+      hideCardSuggest();
+      $('player-card-status').innerHTML = err && err.message !== 'HTTP 404' ?
+        'No se pudo buscar. Revis\u00e1 la conexi\u00f3n.' :
+        'Ning\u00fan comandante coincide. Prob\u00e1 con otra parte del nombre, en ingl\u00e9s.';
     });
   }
 
@@ -1971,13 +2340,116 @@
     if (ui.suggestTimer) {
       clearTimeout(ui.suggestTimer);
     }
-    ui.suggestTimer = setTimeout(fetchCardSuggest, 280);
+    ui.suggestTimer = setTimeout(function () {
+      searchCommanders(5);
+    }, 450);
   }
 
-  function pickCardSuggest(name) {
+  function cmdrTarget() {
+    return ui.cmdrInGame ? state.players[ui.cmdrIndex] : profileAt(ui.cmdrIndex);
+  }
+
+  function cmdrButtonHtml(p) {
+    if (!p.bgArt) {
+      return '<span class="cmdr-empty">+ Comandante</span>';
+    }
+    return '<img src="' + escapeHtml(toArtCrop(p.bgArt)) + '" alt="" referrerpolicy="no-referrer"><span class="cmdr-name">' + escapeHtml(p.bgCard || 'Fondo') + '</span>';
+  }
+
+  function paintCmdrButton(btn, p) {
+    btn.innerHTML = cmdrButtonHtml(p);
+    toggleClass(btn, 'has-card', !!p.bgArt);
+  }
+
+  function openCommander(index, inGame) {
+    var p;
+    ui.cmdrIndex = index;
+    ui.cmdrInGame = inGame;
+    p = cmdrTarget();
+    $('cmdr-player').innerHTML = escapeHtml(p.name || 'Jugador ' + (index + 1));
+    fillPlayerCardUi(p);
+    toggleClass($('btn-player-card-clear'), 'hidden', !p.bgArt);
+    openOverlay('overlay-cmdr');
+    if (!p.bgArt) {
+      $('player-card-query').focus();
+    }
+  }
+
+  function setCommander(name, art, cdn) {
+    var p = cmdrTarget();
+    p.bgCard = name;
+    p.bgArt = art;
+    p.bgCdn = cdn;
+    if (ui.cmdrInGame) {
+      storeProfile(ui.cmdrIndex);
+      updateSeat(ui.cmdrIndex);
+      paintCmdrButton($('btn-player-cmdr'), p);
+    } else {
+      renderSetupPlayers();
+    }
+    save();
+    closeCommander();
+  }
+
+  function closeCommander() {
+    $('player-card-query').blur();
     hideCardSuggest();
-    $('player-card-query').value = name;
-    searchPlayerBg();
+    closeOverlay('overlay-cmdr');
+  }
+
+  function pickCommander(card) {
+    if (card) {
+      setCommander(card.name, cardArtUrl(card), cardApiImageUrl(card, 'art_crop'));
+    }
+  }
+
+  function renderSetupPlayers() {
+    var html = '';
+    var saved;
+    var i;
+    for (i = 0; i < state.playerCount; i++) {
+      saved = profileAt(i);
+      html += '<div class="setup-player"><span class="setup-num" style="border-color:' + (saved.color || COLORS[i % COLORS.length]) +
+        ';color:' + (saved.color || COLORS[i % COLORS.length]) + '">' + (i + 1) + '</span>' +
+        '<div class="setup-name"><input type="text" maxlength="18" autocomplete="off" autocorrect="off" data-profile="' + i +
+        '" placeholder="Jugador ' + (i + 1) + '" aria-label="Nombre del jugador ' + (i + 1) + '" value="' + escapeHtml(saved.name) + '"></div>' +
+        '<div class="setup-cmdr"><button type="button" class="cmdr-button' + (saved.bgArt ? ' has-card' : '') + '" data-act="setup-cmdr" data-profile="' + i +
+        '" aria-label="Comandante del jugador ' + (i + 1) + '">' + cmdrButtonHtml(saved) + '</button></div></div>';
+    }
+    $('setup-players').innerHTML = html;
+  }
+
+  function openNameEditor(index) {
+    var input = $('name-input');
+    if (!state.players[index]) {
+      return;
+    }
+    ui.namingIndex = index;
+    input.value = state.players[index].name;
+    input.setAttribute('placeholder', 'Jugador ' + (index + 1));
+    openOverlay('overlay-name');
+    input.focus();
+    try {
+      input.setSelectionRange(0, input.value.length);
+    } catch (err) {}
+  }
+
+  function saveName() {
+    var p = state.players[ui.namingIndex];
+    if (p) {
+      p.name = $('name-input').value.replace(/^\s+|\s+$/g, '') || 'Jugador ' + (ui.namingIndex + 1);
+      storeProfile(ui.namingIndex);
+      save();
+      renderAll();
+      placeHubButtons();
+    }
+    closeNameEditor();
+  }
+
+  function closeNameEditor() {
+    $('name-input').blur();
+    ui.namingIndex = -1;
+    closeOverlay('overlay-name');
   }
 
   function toArtCrop(url) {
@@ -2012,71 +2484,6 @@
     return '';
   }
 
-  function searchPlayerBg() {
-    var q = $('player-card-query').value.replace(/^\s+|\s+$/g, '');
-    var url;
-    var idx = ui.editingIndex;
-    var p;
-    $('player-card-status').innerHTML = 'Buscando...';
-    hideCardSuggest();
-    if (!q) {
-      $('player-card-status').innerHTML = 'Escribe el nombre de una carta.';
-      return;
-    }
-    if (idx < 0) {
-      return;
-    }
-    url = 'https://api.scryfall.com/cards/named?fuzzy=' + encodeURIComponent(q);
-    xhrGet(url, function (err, text) {
-      var card;
-      var art;
-      if (idx !== ui.editingIndex) {
-        return;
-      }
-      if (err) {
-        $('player-card-status').innerHTML = 'No se encontro. Prueba un nombre mas exacto o revisa la conexion.';
-        return;
-      }
-      try {
-        card = JSON.parse(text);
-      } catch (e) {
-        $('player-card-status').innerHTML = 'Respuesta invalida.';
-        return;
-      }
-      art = cardApiImageUrl(card, 'art_crop') || cardArtUrl(card);
-      if (!art) {
-        $('player-card-status').innerHTML = 'Esa carta no tiene imagen.';
-        return;
-      }
-      p = state.players[idx];
-      p.bgCard = card.name;
-      p.bgArt = art;
-      p.bgCdn = cardArtUrl(card);
-      $('player-card-query').value = card.name;
-      $('player-card-status').innerHTML = escapeHtml(card.name);
-      $('player-card-preview').innerHTML = '<div class="bg-preview"><img src="' + art + '" alt="" referrerpolicy="no-referrer"></div>';
-      save();
-      updateSeat(idx);
-    });
-  }
-
-  function clearPlayerBg() {
-    var idx = ui.editingIndex;
-    var p;
-    if (idx < 0) {
-      return;
-    }
-    p = state.players[idx];
-    p.bgArt = '';
-    p.bgCdn = '';
-    p.bgCard = '';
-    $('player-card-query').value = '';
-    $('player-card-status').innerHTML = 'Fondo quitado.';
-    $('player-card-preview').innerHTML = '';
-    save();
-    updateSeat(idx);
-  }
-
   function fillCmdList(index) {
     var p = state.players[index];
     var views = viewList(index);
@@ -2102,8 +2509,9 @@
       return;
     }
     p = state.players[idx];
-    p.name = $('player-name').value.replace(/^\s+|\s+$/g, '') || p.name;
+    p.name = $('player-name').value.replace(/^\s+|\s+$/g, '') || 'Jugador ' + (idx + 1);
     p.partners = $('player-partners').checked;
+    storeProfile(idx);
     syncCommanderMaps();
     save();
     renderAll();
@@ -2303,6 +2711,242 @@
       save();
     }
     renderToolbar();
+  }
+
+  var clockId = null;
+  var clockShown = '';
+  var wakeLock = null;
+  var CLOCK_WARN = 30;
+  var CLOCK_PRESETS = { turn: [60, 120, 180, 300, 600], total: [600, 1200, 1800, 2700, 3600] };
+
+  function clockOn() {
+    return state.clockMode === 'turn' || state.clockMode === 'total';
+  }
+
+  function clockLimit() {
+    return state.clockLimits[state.clockMode] || 300;
+  }
+
+  function clockReset() {
+    var i;
+    clockPause();
+    state.clockLeft = [];
+    for (i = 0; i < state.players.length; i++) {
+      state.clockLeft.push(clockOn() ? clockLimit() * 1000 : 0);
+    }
+    state.clockOwner = state.active;
+  }
+
+  function clockTakeTurn() {
+    if (clockOn() && (state.clockMode === 'turn' || typeof state.clockLeft[state.active] !== 'number')) {
+      state.clockLeft[state.active] = clockLimit() * 1000;
+    }
+    state.clockOwner = state.active;
+    ui.clockLast = new Date().getTime();
+  }
+
+  function clockStart() {
+    if (!clockOn() || !state.started || state.picking || winnerName()) {
+      return;
+    }
+    ui.clockLast = new Date().getTime();
+    state.clockRunning = true;
+    if (!clockId) {
+      clockId = setInterval(clockTick, 200);
+    }
+    keepAwake(true);
+    save();
+    paintClock();
+  }
+
+  function clockPause() {
+    if (state.clockRunning) {
+      clockTick();
+    }
+    state.clockRunning = false;
+    if (clockId) {
+      clearInterval(clockId);
+      clockId = null;
+    }
+    keepAwake(false);
+    save();
+    paintClock();
+  }
+
+  function clockTick() {
+    var now = new Date().getTime();
+    var i = state.active;
+    var before;
+    var after;
+    if (!state.clockRunning || typeof state.clockLeft[i] !== 'number') {
+      return;
+    }
+    before = Math.ceil(state.clockLeft[i] / 1000);
+    state.clockLeft[i] -= Math.max(0, now - ui.clockLast);
+    ui.clockLast = now;
+    after = Math.ceil(state.clockLeft[i] / 1000);
+    if (after !== before) {
+      clockSound(before, after);
+      clockFlash(after);
+      if (after % 5 === 0) {
+        save();
+      }
+      paintClock();
+    }
+  }
+
+  function clockFlash(sec) {
+    var fx = $('alert-fx');
+    if (sec > CLOCK_WARN || sec < 0) {
+      return;
+    }
+    ui.flashSide = !ui.flashSide;
+    toggleClass(fx, 'pulse-a', ui.flashSide);
+    toggleClass(fx, 'pulse-b', !ui.flashSide);
+  }
+
+  function paintAlert(sec, running) {
+    var fx = $('alert-fx');
+    var show = running && state.clockLight && sec <= CLOCK_WARN;
+    toggleClass(fx, 'is-on', show);
+    toggleClass(fx, 'is-critical', show && sec <= 10);
+    toggleClass(fx, 'is-over', show && sec < 0);
+    if (!show) {
+      removeClass(fx, 'pulse-a');
+      removeClass(fx, 'pulse-b');
+    }
+  }
+
+  function clockSound(before, after) {
+    if (!state.clockSound) {
+      return;
+    }
+    if (before > 0 && after <= 0) {
+      sfxBeep(880, 0, 0.28, 0.4);
+      sfxBeep(660, 0.32, 0.28, 0.4);
+      sfxBeep(440, 0.64, 0.6, 0.4);
+    } else if (before > CLOCK_WARN && after <= CLOCK_WARN) {
+      sfxBeep(740, 0, 0.14, 0.35);
+      sfxBeep(988, 0.18, 0.22, 0.35);
+    } else if (after > 0 && after <= 10) {
+      sfxBeep(1175, 0, 0.12, 0.35);
+    } else if (after > 0 && after < CLOCK_WARN) {
+      sfxBeep(784, 0, 0.07, 0.2);
+    }
+  }
+
+  function sfxBeep(freq, delay, length, volume) {
+    var ctx;
+    var osc;
+    var gain;
+    var at;
+    try {
+      ctx = sfxInit();
+      if (!ctx) {
+        return;
+      }
+      at = ctx.currentTime + delay;
+      osc = ctx.createOscillator();
+      gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, at);
+      gain.gain.setValueAtTime(volume, at);
+      gain.gain.exponentialRampToValueAtTime(0.001, at + length);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(at);
+      osc.stop(at + length);
+    } catch (err) {}
+  }
+
+  function keepAwake(onFlag) {
+    if (!onFlag) {
+      if (wakeLock) {
+        try {
+          wakeLock.release();
+        } catch (errRel) {}
+        wakeLock = null;
+      }
+      return;
+    }
+    if (wakeLock || !navigator.wakeLock || !navigator.wakeLock.request) {
+      return;
+    }
+    try {
+      navigator.wakeLock.request('screen').then(function (lock) {
+        if (!state.clockRunning || wakeLock) {
+          lock.release();
+          return;
+        }
+        wakeLock = lock;
+        lock.addEventListener('release', function () {
+          if (wakeLock === lock) {
+            wakeLock = null;
+          }
+        });
+      }, function () {});
+    } catch (errReq) {}
+  }
+
+  function clockText(ms) {
+    var sec = Math.ceil(ms / 1000);
+    return sec < 0 ? '+' + formatTime(-sec) : formatTime(sec);
+  }
+
+  function paintClock() {
+    var hub = $('hub');
+    var seats = $('board').getElementsByClassName('seat');
+    var left = state.clockLeft[state.active];
+    var active = clockOn() && !state.picking && typeof left === 'number';
+    var sec = active ? Math.ceil(left / 1000) : 0;
+    var i;
+    var text = active ? clockText(left) : '';
+    var note = active && !state.clockRunning ? 'PAUSA' : '';
+    toggleClass(hub, 'has-clock', active);
+    toggleClass(hub, 'is-paused', !!note);
+    toggleClass(hub, 'is-warn', active && sec <= CLOCK_WARN && sec > 0);
+    toggleClass(hub, 'is-over', active && sec <= 0);
+    toggleClass(hub, 'is-long', text.length > 5);
+    paintAlert(sec, active && state.clockRunning);
+    if (clockShown !== text + note) {
+      clockShown = text + note;
+      $('hub-time').innerHTML = text;
+      $('hub-note').innerHTML = note;
+    }
+    for (i = 0; i < seats.length; i++) {
+      seats[i].getElementsByClassName('seat-clock')[0].innerHTML =
+        state.clockMode === 'total' && typeof state.clockLeft[i] === 'number' ? clockText(state.clockLeft[i]) : '';
+      toggleClass(seats[i], 'clock-low', state.clockMode === 'total' && state.clockLeft[i] <= CLOCK_WARN * 1000);
+    }
+  }
+
+  function renderClockSetup() {
+    var modes = $('clock-modes').getElementsByTagName('button');
+    var presets;
+    var html = '';
+    var i;
+    for (i = 0; i < modes.length; i++) {
+      toggleClass(modes[i], 'selected', modes[i].getAttribute('data-clock-mode') === state.clockMode);
+    }
+    toggleClass($('clock-edit'), 'hidden', !clockOn());
+    if (!clockOn()) {
+      return;
+    }
+    presets = CLOCK_PRESETS[state.clockMode];
+    for (i = 0; i < presets.length; i++) {
+      html += '<button type="button" class="choice' + (presets[i] === clockLimit() ? ' selected' : '') +
+        '" data-act="clock-set" data-sec="' + presets[i] + '">' + (presets[i] / 60) + '\'</button>';
+    }
+    $('clock-presets').innerHTML = html;
+    $('clock-limit').innerHTML = formatTime(clockLimit());
+    $('btn-clock-light-setup').innerHTML = 'Luz roja en los \u00faltimos 30 s: ' + (state.clockLight ? 's\u00ed' : 'no');
+    $('btn-clock-sound-setup').innerHTML = 'Sonido en los \u00faltimos 30 s: ' + (state.clockSound ? 's\u00ed' : 'no');
+  }
+
+  function setClockLimit(sec) {
+    state.clockLimits[state.clockMode] = Math.max(30, Math.min(10800, sec));
+    save();
+    renderClockSetup();
   }
 
   function commanderControlAt(x, y) {
@@ -3133,7 +3777,7 @@
     if (act && act.indexOf('strike-') === 0 && act !== 'strike-cancel') {
       return;
     }
-    if (!act && !closest(el, 'button') && !closest(el, '.hit') && !closest(el, '.choice') && !closest(el, '.swatch') && !closest(el, '.key') && !closest(el, '.menu-item') && !closest(el, '.layout-card') && !closest(el, '.first-player') && !closest(el, '.suggest-item')) {
+    if (!act && !closest(el, 'button') && !closest(el, '.hit') && !closest(el, '.choice') && !closest(el, '.swatch') && !closest(el, '.key') && !closest(el, '.menu-item') && !closest(el, '.layout-card') && !closest(el, '.cmdr-option')) {
       return;
     }
     sfxTick(!sfxIsMinus(el));
@@ -3172,6 +3816,24 @@
       return null;
     }
 
+    function hubHoldButton(el) {
+      return clockOn() ? closest(el, '#hub') : null;
+    }
+
+    function hubSwipe(dx, dy) {
+      var dist = Math.sqrt(dx * dx + dy * dy);
+      if (state.picking || !closest(startEl, '#hub')) {
+        return false;
+      }
+      if (dist > 45) {
+        sfxTick(false);
+        undoTurn();
+      } else if (dist < 28) {
+        handleTap(startEl, false);
+      }
+      return true;
+    }
+
     function armHold(el) {
       pressHit(el, true);
       longTimer = setTimeout(function () {
@@ -3201,7 +3863,7 @@
     }
 
     function dragSourceIndex(el) {
-      if (!state.started || !el) {
+      if (!state.started || state.picking || !el) {
         return -1;
       }
       if (closest(el, '.overlay') || closest(el, 'button') || closest(el, '.cmd-bar')) {
@@ -3280,7 +3942,7 @@
 
       overlay = closest(el, '.overlay');
       if (overlay && el === overlay) {
-        if (overlay.id === 'overlay-setup' || overlay.id === 'overlay-first') {
+        if (overlay.id === 'overlay-setup') {
           return;
         }
         if (overlay.id === 'overlay-strike') {
@@ -3315,14 +3977,108 @@
 
       sfxButton(el, act || '');
 
-      if (act === 'hub') {
-        if (hasClass(document.body, 'is-fs')) {
-          exitFullscreen();
+      if (ui.rolling) {
+        return;
+      }
+      if (state.picking && !closest(el, '.overlay') && act !== 'hub-menu') {
+        if (act === 'hub') {
+          rollFirst();
         } else {
-          renderToolbar();
-          renderMenuCommanders();
-          openOverlay('overlay-menu');
+          pickFirst(seatIndexFrom(el));
         }
+        return;
+      }
+      if (act === 'setup-cmdr') {
+        openCommander(parseInt(closest(el, '.cmdr-button').getAttribute('data-profile'), 10), false);
+        return;
+      }
+      if (act === 'player-cmdr') {
+        openCommander(ui.editingIndex, true);
+        return;
+      }
+      if (act === 'cmdr-close') {
+        closeCommander();
+        return;
+      }
+      if (act === 'name-save') {
+        saveName();
+        return;
+      }
+      if (act === 'name-cancel') {
+        closeNameEditor();
+        return;
+      }
+      if (closest(el, '.name')) {
+        openNameEditor(seatIndexFrom(el));
+        return;
+      }
+      if (act === 'hub') {
+        if (clockOn() && !winnerName() && (isHold || !state.clockRunning)) {
+          if (state.clockRunning) {
+            clockPause();
+          } else {
+            clockStart();
+          }
+          return;
+        }
+        passTurn();
+        return;
+      }
+      if (act === 'hub-undo') {
+        undoTurn();
+        return;
+      }
+      if (act === 'hub-menu') {
+        renderToolbar();
+        renderMenuCommanders();
+        openOverlay('overlay-menu');
+        return;
+      }
+      if (act === 'clock-pause') {
+        if (state.clockRunning) {
+          clockPause();
+        } else {
+          clockStart();
+        }
+        renderToolbar();
+        return;
+      }
+      if (act === 'clock-sound') {
+        state.clockSound = !state.clockSound;
+        save();
+        renderToolbar();
+        renderClockSetup();
+        return;
+      }
+      if (act === 'clock-light') {
+        state.clockLight = !state.clockLight;
+        save();
+        renderToolbar();
+        renderClockSetup();
+        paintClock();
+        return;
+      }
+      if (act === 'clock-mode') {
+        state.clockMode = el.getAttribute('data-clock-mode');
+        save();
+        renderClockSetup();
+        return;
+      }
+      if (act === 'clock-set') {
+        setClockLimit(parseInt(el.getAttribute('data-sec'), 10));
+        return;
+      }
+      if (act === 'clock-step') {
+        setClockLimit(clockLimit() + parseInt(el.getAttribute('data-dir'), 10) * (state.clockMode === 'total' ? 60 : 15));
+        return;
+      }
+      if (act === 'help') {
+        closeOverlay('overlay-menu');
+        openOverlay('overlay-help');
+        return;
+      }
+      if (act === 'help-close') {
+        closeOverlay('overlay-help');
         return;
       }
       if (act === 'new') {
@@ -3331,7 +4087,12 @@
         return;
       }
       if (act === 'fs') {
-        enterFullscreen();
+        if (hasClass(document.body, 'is-fs')) {
+          closeOverlay('overlay-menu');
+          exitFullscreen();
+        } else {
+          enterFullscreen();
+        }
         return;
       }
       if (act === 'dice') {
@@ -3379,29 +4140,12 @@
         }
         return;
       }
-      if (act === 'first-random') {
-        state.active = Math.floor(Math.random() * state.players.length);
-        save();
-        closeOverlay('overlay-first');
-        renderAll();
-        return;
-      }
-      if (act === 'first-player') {
-        state.active = parseInt(el.getAttribute('data-player'), 10);
-        if (isNaN(state.active)) {
-          state.active = 0;
-        }
-        save();
-        closeOverlay('overlay-first');
-        renderAll();
-        return;
-      }
       if (act === 'turn-prev') {
-        advanceTurn(-1);
+        undoTurn();
         return;
       }
       if (act === 'turn-next') {
-        advanceTurn(1);
+        passTurn();
         return;
       }
       if (act === 'chart') {
@@ -3533,12 +4277,16 @@
         state.playerCount = parseInt(choice.getAttribute('data-count'), 10);
         ensureLayoutId(state.playerCount);
         markSelected(choice.parentNode, choice);
+        $('count-meta').innerHTML = 'Seleccionado: ' + state.playerCount;
         renderLayoutPicker('layout-row');
+        renderSetupPlayers();
+        save();
         return;
       }
       if (choice && choice.getAttribute('data-life')) {
         state.startingLife = parseInt(choice.getAttribute('data-life'), 10);
         markSelected(choice.parentNode, choice);
+        save();
         return;
       }
       if (choice && choice.getAttribute('data-dice')) {
@@ -3550,6 +4298,7 @@
       layCard = closest(el, '[data-layout]');
       if (layCard) {
         state.layoutId = layCard.getAttribute('data-layout');
+        save();
         save();
         renderLayoutPicker('layout-row');
         renderLayoutPicker('layout-row-game');
@@ -3579,32 +4328,37 @@
       }
       if (el.id === 'btn-continue') {
         closeOverlay('overlay-setup');
+        state.playerCount = state.players.length;
+        ensureLayoutId(state.playerCount);
+        for (i = 0; i < state.players.length; i++) {
+          applyProfile(i);
+        }
+        save();
         syncCommanderMaps();
         buildSeats();
         renderAll();
+        placeHubButtons();
         return;
       }
       if (el.id === 'btn-player-close') {
         applyPlayerMenu();
+        hideCardSuggest();
         closeOverlay('overlay-player');
+        placeHubButtons();
         return;
       }
       if (el.id === 'btn-player-card-go') {
-        hideCardSuggest();
-        searchPlayerBg();
+        searchCommanders(2);
         return;
       }
       if (el.id === 'btn-player-card-clear') {
-        hideCardSuggest();
-        clearPlayerBg();
+        setCommander('', '', '');
         return;
       }
       sugEl = closest(el, '[data-suggest-i]');
       if (sugEl) {
         sugI = parseInt(sugEl.getAttribute('data-suggest-i'), 10);
-        if (ui.suggestNames[sugI]) {
-          pickCardSuggest(ui.suggestNames[sugI]);
-        }
+        pickCommander(ui.suggestCards[sugI]);
         return;
       }
       if (el.id === 'btn-kill') {
@@ -3683,6 +4437,7 @@
         exitFullscreen();
         closeAllOverlays();
         stopTimer(true);
+        clockPause();
         state.started = false;
         save();
         syncHub();
@@ -3699,6 +4454,7 @@
       if (swatch) {
         p = state.players[ui.editingIndex];
         p.color = swatch.getAttribute('data-color');
+        storeProfile(ui.editingIndex);
         markSelected(swatch.parentNode, swatch);
         save();
         renderAll();
@@ -3790,7 +4546,7 @@
       clearLong();
       hit = closest(startEl, '.cmd-bar') ? null : closest(startEl, '.hit');
       if (!hit) {
-        hit = strikeHoldButton(startEl);
+        hit = strikeHoldButton(startEl) || hubHoldButton(startEl);
       }
       if (hit) {
         armHold(hit);
@@ -3851,8 +4607,15 @@
         ui.suppressClick = true;
         return;
       }
+      if (moved && hubSwipe(dx, dy)) {
+        if (e.preventDefault) {
+          e.preventDefault();
+        }
+        ui.suppressClick = true;
+        return;
+      }
       seat = closest(startEl, '.seat');
-      if (seat && moved && !closest(startEl, '.cmd-bar') && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+      if (seat && moved && !state.picking && !closest(startEl, '.cmd-bar') && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
         rot = parseInt(seat.getAttribute('data-rot'), 10) || 0;
         idx = parseInt(seat.getAttribute('data-index'), 10);
         if (rot === 180) {
@@ -3910,7 +4673,7 @@
         sfxUnlock();
       }
       longFired = false;
-      hit = closest(e.target, '.hit') || strikeHoldButton(e.target);
+      hit = closest(e.target, '.hit') || strikeHoldButton(e.target) || hubHoldButton(e.target);
       if (!hit) {
         return;
       }
@@ -3937,6 +4700,11 @@
       pressHit(null, false);
       if (mouseDown && moved && finishDrag(e.clientX, e.clientY)) {
         ui.suppressClick = true;
+      } else if (mouseDown && moved && !longFired && hubSwipe(e.clientX - startX, e.clientY - startY)) {
+        ui.suppressClick = true;
+        setTimeout(function () {
+          ui.suppressClick = false;
+        }, 60);
       } else {
         hideArrow();
         dragFrom = -1;
@@ -4011,6 +4779,8 @@
       $('count-meta').innerHTML = 'Seleccionado: ' + state.playerCount;
     }
     markLifeChoices();
+    renderClockSetup();
+    renderSetupPlayers();
     renderLayoutPicker('layout-row');
     if (state.started && state.players.length) {
       removeClass($('continue-wrap'), 'hidden');
@@ -4123,8 +4893,7 @@
   on($('player-card-query'), 'keydown', function (e) {
     var key = e.keyCode || e.which;
     if (key === 13) {
-      hideCardSuggest();
-      searchPlayerBg();
+      searchCommanders(2);
     }
   });
 
@@ -4140,9 +4909,30 @@
     scheduleCardSuggest();
   });
 
-  on($('player-card-suggest'), 'touchstart', function (e) {
-    if (closest(e.target, '[data-suggest-i]') && e.preventDefault) {
-      e.preventDefault();
+  on($('setup-players'), 'input', function (e) {
+    var index = e.target.getAttribute('data-profile');
+    if (index !== null) {
+      profileAt(parseInt(index, 10)).name = e.target.value.replace(/^\s+|\s+$/g, '');
+      save();
+    }
+  });
+
+  on($('setup-players'), 'keydown', function (e) {
+    if ((e.keyCode || e.which) === 13) {
+      e.target.blur();
+    }
+  });
+
+  on($('name-input'), 'keydown', function (e) {
+    if ((e.keyCode || e.which) === 13) {
+      saveName();
+    }
+  });
+
+  on(document, 'visibilitychange', function () {
+    if (!document.hidden && state.clockRunning) {
+      clockTick();
+      keepAwake(true);
     }
   });
 
@@ -4156,9 +4946,7 @@
     ensureLayoutId(state.playerCount);
     refreshSetup();
   } else {
-    state.playerCount = 4;
-    state.startingLife = 40;
-    state.layoutId = 'face';
+    ensureLayoutId(state.playerCount);
     refreshSetup();
   }
 })();
