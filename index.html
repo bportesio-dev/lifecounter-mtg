@@ -17,17 +17,26 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <meta name="theme-color" content="#06080e">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Chakra+Petch:600,700|Rajdhani:500,600,700|Share+Tech+Mono">
-  <link rel="stylesheet" href="css/app.css?v=98">
+  <link rel="stylesheet" href="css/app.css?v=108">
 </head>
 <body>
   <div id="app">
     <div class="scanlines"></div>
     <div id="board"></div>
-    <button type="button" id="hub" class="hidden" data-act="hub" title="Menú">
-      <span class="hub-shape hub-shape-out"></span>
-      <span class="hub-shape hub-shape-in"></span>
-      <span class="hub-bars"></span>
-      <span class="hub-x">X</span>
+    <div id="alert-fx" aria-hidden="true"></div>
+    <button type="button" id="hub" class="hidden" data-act="hub" aria-label="Pasar turno">
+      <span id="hub-face">
+        <svg class="hub-arrow" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M4 14.2h14.2l-5.4-5.4 2.3-2.3L25.6 16l-10.5 9.5-2.3-2.3 5.4-5.4H4z"></path></svg>
+        <span id="hub-random"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"></rect><circle cx="8" cy="8" r="1.7" fill="currentColor"></circle><circle cx="16" cy="8" r="1.7" fill="currentColor"></circle><circle cx="12" cy="12" r="1.7" fill="currentColor"></circle><circle cx="8" cy="16" r="1.7" fill="currentColor"></circle><circle cx="16" cy="16" r="1.7" fill="currentColor"></circle></svg>AZAR</span>
+        <span id="hub-time"></span>
+        <span id="hub-note"></span>
+      </span>
+    </button>
+    <button type="button" id="hub-undo" class="hub-side hidden" data-act="hub-undo" aria-label="Deshacer turno">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M8 4L3.5 8.5 8 13M4 8.5h10a5.5 5.5 0 0 1 0 11H8"></path></svg>
+    </button>
+    <button type="button" id="hub-menu" class="hub-side hidden" data-act="hub-menu" aria-label="Men&uacute;">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M5 7h14M5 12h14M5 17h14"></path></svg>
     </button>
     <div id="winner-banner" class="hidden">
       <span id="winner-text"></span>
@@ -106,6 +115,14 @@
 
       <section class="cal-section">
         <div class="cal-label-row">
+          <h2>Jugadores</h2>
+          <span class="cal-meta">Se guardan solos</span>
+        </div>
+        <div id="setup-players"></div>
+      </section>
+
+      <section class="cal-section">
+        <div class="cal-label-row">
           <h2>Integridad inicial</h2>
           <span class="cal-meta">Formato MTG</span>
         </div>
@@ -116,18 +133,32 @@
         </div>
       </section>
 
+      <section class="cal-section">
+        <div class="cal-label-row">
+          <h2>Tiempo l&iacute;mite</h2>
+          <span class="cal-meta">Por jugador</span>
+        </div>
+        <div class="life-grid" id="clock-modes">
+          <button type="button" class="choice life-choice" data-act="clock-mode" data-clock-mode="off"><strong>No</strong><small>Sin l&iacute;mite</small></button>
+          <button type="button" class="choice life-choice" data-act="clock-mode" data-clock-mode="turn"><strong>Turno</strong><small>Se reinicia</small></button>
+          <button type="button" class="choice life-choice" data-act="clock-mode" data-clock-mode="total"><strong>Total</strong><small>Toda la partida</small></button>
+        </div>
+        <div id="clock-edit">
+          <div class="clock-stepper">
+            <button type="button" class="choice" data-act="clock-step" data-dir="-1" aria-label="Menos tiempo">-</button>
+            <strong id="clock-limit">05:00</strong>
+            <button type="button" class="choice" data-act="clock-step" data-dir="1" aria-label="M&aacute;s tiempo">+</button>
+          </div>
+          <div class="choice-row" id="clock-presets"></div>
+          <button type="button" class="btn" id="btn-clock-sound-setup" data-act="clock-sound"></button>
+          <button type="button" class="btn" id="btn-clock-light-setup" data-act="clock-light"></button>
+        </div>
+      </section>
+
       <div class="start-row">
         <button type="button" class="btn-gold btn-lg" id="btn-start">Iniciar enlace</button>
       </div>
       <p class="hint">Safari &rarr; Compartir &rarr; A&ntilde;adir a pantalla de inicio para pantalla completa.</p>
-    </div>
-  </div>
-
-  <div id="overlay-first" class="overlay">
-    <div class="modal">
-      <h2>¿Quién arranca?</h2>
-      <p class="sub">Ese jugador queda en turno. Siguiente pasa al próximo.</p>
-      <div id="first-row"></div>
     </div>
   </div>
 
@@ -139,16 +170,8 @@
       </label>
       <h3>Color</h3>
       <div id="color-row" class="color-row"></div>
-      <h3>Fondo de carta</h3>
-      <p class="sub">Busca el nombre en Scryfall (gratis) y se usa el arte como fondo.</p>
-      <div class="search-row">
-        <input type="text" id="player-card-query" placeholder="Atraxa" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-        <button type="button" class="btn-gold" id="btn-player-card-go">Buscar</button>
-      </div>
-      <div id="player-card-suggest" class="suggest-list"></div>
-      <div id="player-card-status" class="sub"></div>
-      <div id="player-card-preview"></div>
-      <button type="button" class="btn" id="btn-player-card-clear">Quitar fondo</button>
+      <h3>Comandante de fondo</h3>
+      <button type="button" class="cmdr-button" id="btn-player-cmdr" data-act="player-cmdr"></button>
       <label class="check">
         <input type="checkbox" id="player-partners"> Comandantes partner (2 da&ntilde;os de comandante)
       </label>
@@ -160,6 +183,36 @@
       <div class="modal-actions">
         <button type="button" class="btn" id="btn-kill">Eliminar / revivir</button>
         <button type="button" class="btn-gold" id="btn-player-close">Listo</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="overlay-cmdr" class="overlay">
+    <div class="modal">
+      <h2>Comandante de fondo</h2>
+      <p class="cmdr-player" id="cmdr-player"></p>
+      <p class="sub">Escrib&iacute; 5 letras de cualquier parte del nombre, en ingl&eacute;s. Solo busca comandantes.</p>
+      <div class="search-row">
+        <input type="text" id="player-card-query" placeholder="Ej.: drago" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+        <button type="button" class="btn-gold" id="btn-player-card-go">Buscar</button>
+      </div>
+      <div id="player-card-status" class="sub"></div>
+      <div id="player-card-suggest" class="cmdr-list"></div>
+      <div id="player-card-preview"></div>
+      <button type="button" class="btn" id="btn-player-card-clear">Quitar fondo</button>
+      <div class="modal-actions">
+        <button type="button" class="btn-gold" data-act="cmdr-close">Volver</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="overlay-name" class="overlay">
+    <div class="modal modal-sm">
+      <h2>Nombre del jugador</h2>
+      <input type="text" id="name-input" maxlength="18" autocomplete="off" autocorrect="off" aria-label="Nombre del jugador">
+      <div class="modal-actions">
+        <button type="button" class="btn" data-act="name-cancel">Cancelar</button>
+        <button type="button" class="btn-gold" data-act="name-save">Guardar</button>
       </div>
     </div>
   </div>
@@ -273,6 +326,7 @@
       <button type="button" class="menu-item" id="btn-high" data-act="high">High roll (d20)</button>
       <button type="button" class="menu-item" id="btn-search" data-act="search">Buscar carta</button>
       <button type="button" class="menu-item" id="btn-plane" data-act="plane">Dado planar</button>
+      <button type="button" class="menu-item" id="btn-help" data-act="help">Ayuda</button>
       <h3>Turno</h3>
       <div class="counter-row">
         <span id="turn-who">Turno</span>
@@ -282,7 +336,10 @@
           <button type="button" id="btn-turn-next" data-act="turn-next">+</button>
         </div>
       </div>
-      <h3>Cronómetro</h3>
+      <button type="button" class="menu-item" id="btn-clock-pause" data-act="clock-pause">Pausar reloj de turno</button>
+      <button type="button" class="menu-item" id="btn-clock-sound" data-act="clock-sound">Sonido del reloj</button>
+      <button type="button" class="menu-item" id="btn-clock-light" data-act="clock-light">Luz de alerta</button>
+      <h3>Duración de la partida</h3>
       <div class="counter-row">
         <span id="timer-label">00:00</span>
         <div class="ctr-btns">
@@ -345,6 +402,48 @@
     </div>
   </div>
 
+  <div id="overlay-help" class="overlay">
+    <div class="modal">
+      <h2>Ayuda</h2>
+      <h3>Qui&eacute;n arranca</h3>
+      <ul class="help-list">
+        <li>Al iniciar, el que empieza toca su lugar en la mesa. El bot&oacute;n central lo sortea con una ruleta.</li>
+      </ul>
+      <h3>Bot&oacute;n central</h3>
+      <ul class="help-list">
+        <li><strong>Tocar:</strong> pasa el turno.</li>
+        <li><strong>Deslizar</strong> desde el bot&oacute;n, hacia cualquier lado: vuelve al turno anterior.</li>
+        <li><strong>Mantener pulsado:</strong> pausa el reloj. Tocar lo reanuda.</li>
+      </ul>
+      <h3>Botones chicos</h3>
+      <ul class="help-list">
+        <li><strong>Flecha curva:</strong> deshace el &uacute;ltimo cambio de turno y devuelve el tiempo que hab&iacute;a.</li>
+        <li><strong>Tres l&iacute;neas:</strong> men&uacute; de mesa.</li>
+      </ul>
+      <h3>Tiempo l&iacute;mite</h3>
+      <ul class="help-list">
+        <li><strong>Turno:</strong> cada turno arranca con el tiempo completo.</li>
+        <li><strong>Total:</strong> cada jugador tiene un tiempo para toda la partida y solo corre en su turno.</li>
+        <li>Suena y enciende una luz roja en los bordes durante los &uacute;ltimos 30 segundos y al llegar a cero. Cada alerta se puede apagar por separado. Despu&eacute;s muestra en rojo el tiempo excedido; el turno no se pasa solo.</li>
+      </ul>
+      <h3>Jugadores</h3>
+      <ul class="help-list">
+        <li>En la pantalla de inicio se cargan los nombres y comandantes. Quedan guardados en este dispositivo para las pr&oacute;ximas partidas.</li>
+        <li><strong>Tocar el nombre</strong> en la mesa: cambiarlo.</li>
+        <li><strong>Tres l&iacute;neas del jugador:</strong> color, comandante de fondo, da&ntilde;o y contadores.</li>
+      </ul>
+      <h3>Vida</h3>
+      <ul class="help-list">
+        <li><strong>+ y -:</strong> de a 1. Mantener pulsado: de a 10.</li>
+        <li><strong>Tocar el n&uacute;mero:</strong> escribir la vida exacta.</li>
+        <li><strong>Arrastrar</strong> de un jugador a otro: asignar da&ntilde;o.</li>
+      </ul>
+      <div class="modal-actions">
+        <button type="button" class="btn-gold" data-act="help-close">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
   <div id="overlay-confirm" class="overlay">
     <div class="modal modal-sm">
       <h2>Nueva partida</h2>
@@ -356,6 +455,6 @@
     </div>
   </div>
 
-  <script src="js/app.js?v=103"></script>
+  <script src="js/app.js?v=113"></script>
 </body>
 </html>
